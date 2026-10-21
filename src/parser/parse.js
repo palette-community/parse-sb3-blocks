@@ -48,13 +48,27 @@ const getInputtablesForBlock = (block, blocks, asScript) => {
     const inputtables = {};
     const opcode = block.opcode;
     const blockInfo = allBlocks[opcode];
-    if (blockInfo.defaultMessage.includes('{ICON}')) inputtables.ICON = opcodeToIcon[opcode];
+    // `defaultMessage` only exists on built-in blocks; extension-registered
+    // blocks carry `text` instead. Guard before `.includes` so a project using
+    // such blocks renders (with the usual unknown-opcode fallback) instead of
+    // throwing — a throw here would sink the whole forward render (and, via
+    // sbTextForProject's catch, blank out every .sb on import).
+    if (blockInfo.defaultMessage && blockInfo.defaultMessage.includes('{ICON}')) {
+        inputtables.ICON = opcodeToIcon[opcode];
+    }
     Object.keys(block.fields).forEach(key => {
         // item 1 is variable ID, which we do not need.
         inputtables[key] = new Menu(null, opcode, block.fields[key][0]);
     });
     Object.keys(block.inputs).forEach(key => {
         const value = block.inputs[key];
+        if (value[1] == null) {
+            // Empty input slot: `[1, null]` is the sb3 form of an empty
+            // boolean (`<>`); `[2, null]` is a malformed dangling block
+            // reference. Both mean "nothing plugged in here".
+            inputtables[key] = new EmptyBooleanInput();
+            return;
+        }
         const shadowType = value[0];
         if (key.startsWith('SUBSTACK') && asScript) {
             // Blocks inside C-block
@@ -134,6 +148,11 @@ const getInputtablesForBlock = (block, blocks, asScript) => {
 const parseInsertedBlock = (blockId, blocks) => {
     // Handles inserted blocks. NOTE: no variable/list, no stack
     const block = blocks[blockId];
+    if (!block) {
+        // Dangling block reference in a malformed project: degrade to an
+        // empty boolean instead of crashing the whole conversion.
+        return new EmptyBooleanInput();
+    }
     const opcode = block.opcode;
     if (opcode === 'argument_reporter_string_number') {
         return new Variable(blockId, block.fields.VALUE[0], 'custom', REPORTER_BLOCK);
@@ -143,10 +162,14 @@ const parseInsertedBlock = (blockId, blocks) => {
     }
     const blockInfo = allBlocks[opcode];
     if (!blockInfo) {
-        // If you reached this line: please add entry to all-blocks.js.
-        throw new Error(
-            `Unknown block info for opcode ${opcode}. This is probably a bug and you should report this!`
-        );
+        // Consistent with parseScript's handling of unknown statement blocks
+        // (warn + skip): an unknown *inserted* block — e.g. an input fed by an
+        // extension opcode whose extension isn't registered — must NOT crash
+        // the whole conversion. In the scratch-git import path such a throw is
+        // swallowed by sbTextForProject and blanks out every .sb (data loss).
+        // Degrade to an empty slot and keep the surrounding block's structure.
+        console.warn('Unknown opcode (inserted): ', opcode);
+        return new EmptyBooleanInput();
     }
     let blockConstructor = Block;
     switch (blockInfo.type) {
@@ -177,54 +200,73 @@ const getDefinition = (block, blocks) => {
     if (!definition || !definition.mutation) {
         return new Definition(block.id, '???');
     }
-    const args = {
-        s: [],
-        b: [],
-    };
-    const counts = {
-        s: 0,
-        b: 0,
-    };
-    JSON.parse(definition.mutation.argumentids).forEach(argId => {
+    // Arguments render positionally: the proccode's placeholders (%n / %s /
+    // %b) appear in the same order as argumentids. In real SB3 both string
+    // and number arguments use the `argument_reporter_string_number`
+    // reporter, so the placeholder letter (not the opcode) decides the
+    // rendering shape. Replacing only %s/%b used to leak literal `%n` into
+    // the define line for custom blocks with number arguments.
+    const rendered = [];
+    let argIds = [];
+    try {
+        argIds = JSON.parse(definition.mutation.argumentids);
+    } catch {
+        // Malformed argumentids: treat as a definition with no arguments
+        // instead of crashing the whole parse.
+        argIds = [];
+    }
+    argIds.forEach(argId => {
         // For Scratch 2.0-ish definitions
         const inRef = definition.inputs[argId];
         if (!inRef || !inRef[1]) {
-            args.s.push('()');
-            counts.s++;
+            rendered.push('()');
             return;
         }
         argId = inRef[1];
         const argBlock = blocks[argId];
         if (!argBlock || !argBlock.fields || !argBlock.fields.VALUE) {
-            args.s.push('()');
-            counts.s++;
+            rendered.push('()');
             return;
         }
         const arg = argBlock.fields.VALUE[0];
         if (argBlock.opcode === 'argument_reporter_string_number') {
-            args.s.push(`(${arg})`);
+            rendered.push(`(${arg})`);
         } else {
-            args.b.push(`<${arg}>`);
+            rendered.push(`<${arg}>`);
         }
     });
+    let argIdx = 0;
     return new Definition(
         block.id,
-        Sanitizer.labelSanitize(definition.mutation.proccode).replace(/%([sb])/g, (_, s_b) => {
-            return args[s_b][counts[s_b]++];
-        })
+        Sanitizer.labelSanitize(definition.mutation.proccode).replace(/%([nsb])/g, () => {
+            return argIdx < rendered.length ? rendered[argIdx++] : '';
+        }),
     );
 };
 
 const getProcCallArgs = (block, blocks) => {
-    const argIDs = JSON.parse(block.mutation.argumentids);
+    let argIDs = [];
+    const proccode = (block.mutation && block.mutation.proccode) || '';
+    if (block.mutation && block.mutation.argumentids) {
+        try {
+            argIDs = JSON.parse(block.mutation.argumentids);
+        } catch {
+            // Malformed mutation: fall through with no argument ids; the
+            // proccode placeholders degrade to empty inputs below.
+            argIDs = [];
+        }
+    }
     const argObjs = [];
     let i = 0;
-    Array.from(block.mutation.proccode.matchAll(/%([sb])/g)).forEach(matchObj => {
+    // %n / %s / %b all consume one argument, in proccode order.
+    Array.from(proccode.matchAll(/%([nsb])/g)).forEach(matchObj => {
         const s_b = matchObj[1];
         const id = argIDs[i++];
-        let argObj = null;
+        let argObj;
         const input = block.inputs[id];
-        if (s_b === 'b' && !input) {
+        if (!input || input[1] == null) {
+            // Missing or empty argument slot (malformed procedures_call):
+            // degrade to an empty input instead of crashing.
             argObj = new EmptyBooleanInput();
         } else {
             const shadowType = input[0];
@@ -244,7 +286,12 @@ const getProcCallArgs = (block, blocks) => {
                     // normal list block
                     argObj = new Variable(null, inputDetails[1], 'list');
                 } else {
-                    argObj = new StringInput(inputDetails[1]);
+                    // Same type mapping as regular block inputs: 4 (math
+                    // number primitive) must become NumberInput so a numeric
+                    // custom-block argument renders as "(10)" and round-trips
+                    // back to a number instead of degrading to "[10]".
+                    const inputConstructor = inputMap.get(inputType) || NumberInput;
+                    argObj = new inputConstructor(inputDetails[1]);
                 }
             }
         }
@@ -258,6 +305,11 @@ const parseScript = (scriptStart, blocks, comments) => {
     const parsedBlocks = [];
     do {
         const block = blocks[blockId];
+        if (!block) {
+            // Dangling `next`/scriptStart reference in a malformed project:
+            // stop this script instead of crashing the whole conversion.
+            break;
+        }
         block.id = blockId;
         let parsedBlock;
         const opcode = block.opcode;
@@ -272,7 +324,7 @@ const parseScript = (scriptStart, blocks, comments) => {
         } else if (opcode === 'procedures_call') {
             parsedBlock = new ProcedureCall(
                 block.id,
-                block.mutation.proccode,
+                (block.mutation && block.mutation.proccode) || '???',
                 getProcCallArgs(block, blocks)
             );
         } else {

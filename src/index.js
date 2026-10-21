@@ -1,6 +1,6 @@
 import parseScript from './parser/parse.js';
 import toScratchblocks from './parser/to-scratchblocks.js';
-import parseScratchblocks from './parser/from-scratchblocks.js';
+import parseScratchblocks, { invalidateCandidateCache } from './parser/from-scratchblocks.js';
 import toSB3 from './parser/to-sb3.js';
 
 import Block from './block-type/block.js';
@@ -50,7 +50,12 @@ import {
 // `opts` is forwarded to the extension loader (e.g. `opts.fetch` for offline
 // caches) and to the renderer. Returns the concatenated text for all targets.
 export const toScratchblocksProject = async (project, opts = {}) => {
-    await registerExtensionsFromProject(project, opts);
+    // Best-effort: never let extension registration abort the whole render.
+    try {
+        await registerExtensionsFromProject(project, opts);
+    } catch (err) {
+        console.warn('Failed to register extensions:', err.message);
+    }
     const locale = opts.locale || 'en';
     const renderOpts = { tab: '    ', ...opts };
     const targetTexts = [];
@@ -74,41 +79,85 @@ export const toScratchblocksProject = async (project, opts = {}) => {
 // commands, empty hats). Extensions listed in the project's `extensions` array
 // are fetched and registered automatically.
 export const projectToSnippets = async (project, opts = {}) => {
-    await registerExtensionsFromProject(project, opts);
+    // Registering extensions is best-effort: a fetch/parse failure must NOT
+    // abort the render. Without them blocks still render (unknown opcode /
+    // hex placeholder), which is strictly better than throwing and blanking
+    // out the whole project (see the per-target isolation below).
+    try {
+        await registerExtensionsFromProject(project, opts);
+    } catch (err) {
+        console.warn('Failed to register extensions:', err.message);
+    }
     const locale = opts.locale || 'en';
     const renderOpts = { tab: '    ', ...opts };
-    const targets = {};
+    // Index-aligned to `project.targets` (same order). Keying by target NAME
+    // collided for identically-named sprites (a real, allowed Scratch case),
+    // silently dropping one sprite's blocks from disk. An array can't collide.
+    //
+    // `positions` is index-aligned too: per target, `{ pos, order }` where both
+    // are in TEXT order (scripts first, then orphans) —
+    //   - `pos`   : top-level (x, y) so the reverse path can restore coordinates;
+    //   - `order` : the ORIGINAL top-level block id at each text position, so the
+    //               reverse path can zip rebuilt blocks back onto their originals
+    //               and reuse the original ids (a plain synthetic-id rebuild is
+    //               NOT equivalent to the source and would lose the round-trip).
+    const targets = [];
+    const positions = [];
     (project.targets || []).forEach((target, index) => {
-        const blocks = target.blocks || {};
-        const comments = target.comments || {};
-        const scripts = [];
-        const orphans = [];
-        const top = Object.keys(blocks).filter(id => blocks[id] && blocks[id].topLevel);
-        for (const id of top) {
-            const block = blocks[id];
-            const opcode = block.opcode;
-            const text = toScratchblocks(id, blocks, locale, renderOpts, comments);
-            if (!text || !text.trim()) continue; // unknown opcode: skip, don't emit empty
-            const info = allBlocks[opcode] || {};
-            const isHat = opcode.startsWith('event_') || info.isHat;
-            const isReporter = info.type === REPORTER_BLOCK || info.type === BOOLEAN_BLOCK;
-            const isControl = info.type === C_BLOCK || info.type === E_BLOCK;
-            const isOrphan = isReporter || (!isHat && !isControl && (block.next === null || block.next === undefined));
-            if (isOrphan) {
-                orphans.push(text);
-            } else {
-                scripts.push(text);
-            }
-        }
         const name = target.name || `target${index}`;
-        targets[name] = { isStage: !!target.isStage, scripts, orphans };
+        // Per-target error isolation. One un-renderable target used to throw
+        // out of the whole call, and scratch-git's sbTextForProject turned
+        // that into `{ targets: {} }` — blanking EVERY .sb on import (silent
+        // data loss). Degrade just this target to empty text and keep the rest.
+        try {
+            const blocks = target.blocks || {};
+            const comments = target.comments || {};
+            const scripts = [];
+            const orphans = [];
+            const scriptPos = [];
+            const orphanPos = [];
+            const scriptOrder = [];
+            const orphanOrder = [];
+            const top = Object.keys(blocks).filter(id => blocks[id] && blocks[id].topLevel);
+            for (const id of top) {
+                const block = blocks[id];
+                const opcode = block.opcode;
+                const text = toScratchblocks(id, blocks, locale, renderOpts, comments);
+                if (!text || !text.trim()) continue; // unknown opcode: skip, don't emit empty
+                const info = allBlocks[opcode] || {};
+                const isHat = opcode.startsWith('event_') || info.isHat || opcode === 'procedures_definition';
+                const isReporter = info.type === REPORTER_BLOCK || info.type === BOOLEAN_BLOCK;
+                const isControl = info.type === C_BLOCK || info.type === E_BLOCK;
+                const isOrphan = isReporter || (!isHat && !isControl && (block.next === null || block.next === undefined));
+                const pos = [Number(block.x) || 0, Number(block.y) || 0];
+                if (isOrphan) {
+                    orphans.push(text);
+                    orphanPos.push(pos);
+                    orphanOrder.push(id);
+                } else {
+                    scripts.push(text);
+                    scriptPos.push(pos);
+                    scriptOrder.push(id);
+                }
+            }
+            targets.push({ name, isStage: !!target.isStage, scripts, orphans });
+            positions.push({
+                pos: [...scriptPos, ...orphanPos],
+                order: [...scriptOrder, ...orphanOrder],
+            });
+        } catch (err) {
+            console.warn(`Failed to render target "${name}":`, err.message);
+            targets.push({ name, isStage: !!target.isStage, scripts: [], orphans: [] });
+            positions.push({ pos: [], order: [] });
+        }
     });
-    return { targets };
+    return { targets, positions };
 };
 
 export {
     toScratchblocks,
     parseScratchblocks,
+    invalidateCandidateCache,
     toSB3,
     parseScript,
     Block,

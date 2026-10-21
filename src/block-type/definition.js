@@ -7,6 +7,9 @@ export default class Definition {
     }
 
     toScratchblocks(locale) {
-        return getMessageForLocale(locale, 'procedures_definition').replace('{PROC}', this.proc);
+        // Functional replacement: a string replacement would interpret `$&`,
+        // `$$`, `$1`... inside the (user-controlled) proc spec, corrupting the
+        // rendered `define` line for custom blocks whose names contain `$`.
+        return getMessageForLocale(locale, 'procedures_definition').replace('{PROC}', () => this.proc);
     }
 }
