@@ -1,3 +1,5 @@
+English | **[中文](README.zh-CN.md)**
+
 # parse-sb3-blocks
 
 **parse-sb3-blocks** parses Scratch 3.0 block formats, and convert it to [scratchblocks](https://github.com/scratchblocks/scratchblocks) format.
