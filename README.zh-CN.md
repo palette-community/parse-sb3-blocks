@@ -1,3 +1,5 @@
+**[English](README.md)** | 中文
+
 # parse-sb3-blocks
 
 **parse-sb3-blocks** 解析 Scratch 3.0 的积木格式，并将其转换为 [scratchblocks](https://github.com/scratchblocks/scratchblocks) 格式。
