@@ -45,7 +45,7 @@ console.warn = (...a) => warnings.push(a.join(' '));
 const out = await projectToSnippets(project, { locale: 'en', fetch: fakeFetch });
 console.warn = origWarn;
 
-const sprite = out.targets.Sprite1;
+const sprite = out.targets[0];
 const all = [...sprite.scripts, ...sprite.orphans];
 let failed = false;
 

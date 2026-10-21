@@ -7,6 +7,7 @@ import {
     REPORTER_BLOCK,
 } from './block-mapping/block-enum.js';
 import { parseExtension } from 'scratch-sandbox';
+import { invalidateCandidateCache } from './parser/from-scratchblocks.js';
 
 // extensionId -> source URL, populated when an extension is registered with a
 // known URL. Used to re-emit a project's `extensions` array on serialization so
@@ -109,6 +110,9 @@ export const compileExtensionInfo = (info, opts = {}) => {
 // Register a compiled meta into the global allBlocks / allMenus tables so both
 // the forward (SB3 -> text) and reverse (text -> SB3) parsers pick it up.
 export const registerExtensionMeta = meta => {
+    // New opcodes/menus change the reverse parser's candidate set, so drop
+    // its per-locale cache (it rebuilds lazily on the next parse).
+    invalidateCandidateCache();
     if (meta.url) extensionUrls[meta.id] = meta.url;
     for (const b of meta.blocks) {
         if (Object.prototype.hasOwnProperty.call(allBlocks, b.opcode)) {
@@ -207,6 +211,10 @@ export const registerBuiltinExtensions = async () => {
 // extension does not abort conversion of the rest of the project.
 export const registerExtensionsFromProject = async (project, opts = {}) => {
     await registerBuiltinExtensions();
+    // Bundled extensions (src/extensions/) ship with the package and need no
+    // network; register them too so projects referencing them render with real
+    // labels instead of hex placeholders.
+    await registerBundledExtensions();
     const entries = (project && Array.isArray(project.extensions)) ? project.extensions : [];
     for (const entry of entries) {
         if (typeof entry !== 'string' || !/^https?:\/\//i.test(entry)) continue;

@@ -2,7 +2,10 @@ import Sanitizer from '../sanitizer.js';
 
 class Input {
     constructor(content) {
-        this.content = Sanitizer.sanitize(String(content || ''));
+        // `content == null ? '' : content` — NOT `content || ''`, which would
+        // swallow the number 0 (and false): SB3 stores number inputs as
+        // `[1, [4, 0]]`, and "move 0 steps" must not render as "move () steps".
+        this.content = Sanitizer.sanitize(String(content == null ? '' : content));
     }
 
     toScratchblocks() {

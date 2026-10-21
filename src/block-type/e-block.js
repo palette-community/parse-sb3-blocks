@@ -1,5 +1,4 @@
 import Block from './block.js';
-import { getSpecialMessage } from '../block-mapping/block-mapping.js';
 
 export default class EBlock extends Block {
     constructor(id, opcode, inputtables, block_key, else_key) {
@@ -11,7 +10,12 @@ export default class EBlock extends Block {
     toScratchblocks(locale, opts) {
         const blockLabel = this.blockSyntax(locale, opts);
         const firstBlocks = this.inputtables[this.block_key].toScratchblocks(locale, opts);
-        const elseLabel = getSpecialMessage(locale, 'else');
+        // `else` and `end` are STRUCTURAL keywords of the scratchblocks text
+        // format, not translatable labels: the reverse parser matches the
+        // literal English words (from-scratchblocks.js looksLikeE/expectLine).
+        // Localizing them (some locales have a CONTROL_ELSE translation) made
+        // SB3 → text → SB3 round-trips diverge for E-blocks.
+        const elseLabel = 'else';
         const elseBlocks = this.inputtables[this.else_key].toScratchblocks(locale, opts);
         const end = 'end';
         const tab = (opts.tab || '').repeat((opts._stackNum || 1) - 1);

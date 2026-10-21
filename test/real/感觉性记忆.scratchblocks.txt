@@ -1,0 +1,385 @@
+══ 对象: Stage ══
+when stage clicked
+broadcast [_click v]
+
+══ 对象: HOME UI ══
+(无顶层积木)
+
+══ 对象: main ══
+when @greenFlag clicked
+\// [需要注意的是，以下划线开头的变量]::custom
+\// [是不能由用户\\程序员手动修改的]::custom
+\// [它们都是在程序执行的时候计算的]::custom
+set [NowTab v] to [1]
+set [CODING v] to [0]
+set [scrollY v] to [-50]
+forever
+    erase all
+    set [nowTouch v] to []
+    渲染编程界面::custom
+end
+
+when [space v] key pressed::event
+set [CODING v] to ((1) - (CODING))
+
+define 绘制底板
+clear graphic effects
+set [baseX v] to ((550) - ((CODING) * (140)))
+change [_baseX v] by (((baseX) - (_baseX)) / (3))
+switch costume to [EditorBase v]
+\// [标签栏]::custom
+set size to (105) %
+set [color v] effect to (28)::looks
+go to x: (_baseX) y: ((_scroll_y) + (35))
+set [i v] to [0]
+repeat (3)
+    change [i v] by (1)
+    set [brightness v] effect to ((-50) + ((((i) * (3)) * <not <(i) = (NowTab)>>) + ((15) * <(i) = (NowTab)>)))::looks
+    stamp
+    鼠标碰到检测 (join [tab-] (i))::custom
+    change x by (33)
+end
+\// [按钮栏]::custom
+set size to (105) %
+set [color v] effect to (28)::looks
+set [brightness v] effect to (-37)::looks
+go to x: (_baseX) y: ((_scroll_y) - (35))
+鼠标碰到检测 [bottomBar]::custom
+stamp
+\// [四个按钮]::custom
+clear graphic effects
+set size to (37) %
+switch costume to [button-undo v]
+go to x: ((_baseX) - (175)) y: ((_scroll_y) - (210))
+repeat (4)
+    鼠标碰到检测 (costume [name v])::custom
+    set [brightness v] effect to (0)::looks
+    if <touching [mouse-pointer v]?> then
+        change [brightness v] effect by (25)::looks
+    end
+    stamp
+    change x by (25)
+    next costume
+end
+\// [底板]::custom
+set size to (110) %
+set [color v] effect to (28)::looks
+set [brightness v] effect to (-35)::looks
+go to x: (_baseX) y: (_scroll_y)
+鼠标碰到检测 [bottom]::custom
+stamp
+
+define 绘制飞出来
+clear graphic effects
+set [flyoutX v] to ((550) - ((CODING) * (300)))
+switch costume to [FlyoutBase v]
+set size to (50) %
+set [color v] effect to (28)::looks
+set [brightness v] effect to (-45)::looks
+change [_flyoutX v] by (((flyoutX) - (_flyoutX)) / (3))
+set [i v] to (length of [nowBlocks v]::data)
+change [i v] by (-3)
+go to x: (_flyoutX) y: (40)
+鼠标碰到检测 [flyout]::custom
+stamp
+repeat ([floor v] of ((length of [nowBlocks v]::data) / (3))::operators)
+    change [i v] by (-3)
+    change y by (((-60) * <not <(i) \< [0]>>) + (((-20) * ((i) + (3))) * <(i) \< [0]>))
+    鼠标碰到检测 [flyout]::custom
+    stamp
+end
+
+define \// (注释)
+
+when [up arrow v] key pressed::event
+if <not <key [up arrow v] pressed?>> then
+    set [_scrollY v] to [-25]
+end
+
+when [down arrow v] key pressed::event
+if <not <key [down arrow v] pressed?>> then
+    set [_scrollY v] to [25]
+end
+
+define 鼠标碰到检测 (content)
+if <touching [mouse-pointer v]?> then
+    set [nowTouch v] to (content::custom)
+end
+
+when I receive [_click v]
+点击逻辑::custom
+拖出飞出来的积木块::custom
+拖动底板::custom
+拖出底板的积木块::custom
+
+define 渲染编程界面
+if <(_DRAGGING) = [0]> then
+    _清除Code列表中的无效代码::custom
+end
+滚动逻辑::custom
+绘制飞出来::custom
+绘制飞出来积木::custom
+绘制底板::custom
+绘制底板积木::custom
+绘制拖动中积木::custom
+
+define 点击逻辑
+\// [切换代码标签]::custom
+if <(nowTouch) contains [tab-]?::operators> then
+    set [NowTab v] to (letter (5) of (nowTouch))
+end
+
+define 绘制飞出来积木
+\// [遍历绘制飞出来列表中的积木]::custom
+clear graphic effects
+set [i v] to [0]
+repeat (length of [nowBlocks v]::data)
+    change [i v] by (1)
+    set size to (30) %
+    switch costume to (item (i) of [nowBlocks v])
+    go to x: ((_flyoutX) - (63)) y: ((135) - ((20) * (i)))
+    if <touching [mouse-pointer v]?> then
+        set [nowTouch v] to (join [flyoutBlock-] (item (i) of [nowBlocks v]))
+        if <(_DRAGGING) = [0]> then
+            \// [当我拖动的时候我就可以获取坐标]::custom
+            set [_dragging_block_x v] to (x position)
+            set [_dragging_block_y v] to (y position)
+        end
+    end
+    stamp
+end
+
+delete all of [nowBlocks v]
+add [IPT] to [nowBlocks v]
+add [OPT] to [nowBlocks v]
+add [ADD] to [nowBlocks v]
+add [SUB] to [nowBlocks v]
+add [LFT] to [nowBlocks v]
+add [RGT] to [nowBlocks v]
+add [LPE] to [nowBlocks v]
+
+define 拖出飞出来的积木块
+if <not <(nowTouch) contains [flyoutblock]?::operators>> then
+    stop [this script v]
+end
+delete all of [_tmp v]
+add (mouse x) to [_tmp v]
+add (mouse y) to [_tmp v]
+add (_dragging_block_x) to [_tmp v]
+add (_dragging_block_y) to [_tmp v]
+set [_DRAGGING v] to (join (letter (13) of (nowTouch)) (join (letter (14) of (nowTouch)) (letter (15) of (nowTouch))))
+_复制一份Code列表到code_tmp::custom
+repeat until <not <mouse down?>>
+    set [_dragging_block_x v] to ((item (3) of [_tmp v]) + ((mouse x) - (item (1) of [_tmp v])))
+    set [_dragging_block_y v] to ((item (4) of [_tmp v]) + ((mouse y) - (item (2) of [_tmp v])))
+    set [_tmp v] to ([ceiling v] of (((scrollY) + ((180) - (mouse y))) / (20))::operators)
+    set [_ttmp v] to [0]
+    if <(mouse x) \> [215]> then
+        \// [显示插入位置]::custom
+        set [_ttmp v] to [1]
+        if <(_tmp) \> (length of [Code v]::data)> then
+            _将 [EPT] 插到Code列表的第 [last] 项::custom
+        else
+            if <(_tmp) \> [0]> then
+                _将 [EPT] 插到Code列表的第 (_tmp) 项::custom
+            else
+                _将 [EPT] 插到Code列表的第 [1] 项::custom
+            end
+        end
+    else
+        _复制一份code_tmp到Code列表::custom
+    end
+end
+if <(_ttmp) \> [0]> then
+    if <(_tmp) \> (length of [Code v]::data)> then
+        _将 (_DRAGGING) 插到Code列表的第 [last] 项::custom
+    else
+        if <(_tmp) \> [0]> then
+            _将 (_DRAGGING) 插到Code列表的第 (_tmp) 项::custom
+        else
+            _将 (_DRAGGING) 插到Code列表的第 [1] 项::custom
+        end
+    end
+end
+set [_DRAGGING v] to [0]
+
+add [HELP] to [nowBlocks v]
+
+define 拖动底板
+if <not <(nowTouch) = [bottom]>> then
+    stop [this script v]
+end
+delete all of [_tmp v]
+add (mouse y) to [_tmp v]
+add (scrollY) to [_tmp v]
+repeat until <not <mouse down?>>
+    set [scrollY v] to ((item (2) of [_tmp v]) + ((mouse y) - (item (1) of [_tmp v])))
+end
+
+define 绘制拖动中积木
+\// [高兴了，两种拖动块可以一起绘制]::custom
+if <(_DRAGGING) = [0]> then
+    stop [this script v]
+end
+set size to (30) %
+clear graphic effects
+switch costume to (_DRAGGING)
+go to x: (_dragging_block_x) y: (_dragging_block_y)
+stamp
+
+define 绘制底板积木
+clear graphic effects
+set size to (30) %
+\// [通过数学得到当前可以看到的积木项]::custom
+set [i v] to ([floor v] of (((scrollY) + (50)) / (20))::operators)
+set x to ((_baseX) - (155))
+\// [使用模运算得到偏移量]::custom
+\// [在这里需要使用`scrollY`变量获取真实滚动值]::custom
+set y to ((((scrollY) + (50)) mod (20)) + (185))
+\// [减二是为了避免顶部多出无意义的代码，它们不该存在]::custom
+change [i v] by (-2)
+repeat (20)
+    if <<[0] \< (i)> and <not <(i) \> (length of [Code v]::data)>>> then
+        switch costume to (item (i) of [Code v])
+        if <touching [mouse-pointer v]?> then
+            set [nowTouch v] to (join [bottomBlock-] (item (i) of [Code v]))
+            set [_tmp v] to (i)
+            if <(_DRAGGING) = [0]> then
+                \// [当我被拖动的时候我也可以获取坐标]::custom
+                set [_dragging_block_x v] to (x position)
+                set [_dragging_block_y v] to (y position)
+            end
+        end
+        stamp
+    end
+    change y by (-20)
+    change [i v] by (1)
+end
+
+define 滚动逻辑
+\// [`_scrollY`是加速度变量]::custom
+set [_scrollY v] to ((_scrollY) * (0.8))
+change [scrollY v] by (_scrollY)
+\// [划定最大滚动值]::custom
+if <(length of [Code v]::data) \> [18]> then
+    set [_scrollYMax v] to (((length of [Code v]::data) - (15)) * (20))
+else
+    set [_scrollYMax v] to [50]
+end
+\// [规定不能超过最大值或者低于最小值]::custom
+if <(scrollY) \< [-50]> then
+    set [_scrollY v] to [0]
+    set [scrollY v] to [-50]
+end
+if <(scrollY) \> (_scrollYMax)> then
+    set [_scrollY v] to [0]
+    set [scrollY v] to (_scrollYMax)
+end
+\// [实现连续滚动效果，让滚动值在某一范围保持不变，只改变内容滚动值]::custom
+if <<[0] \< (scrollY)> and <(scrollY) \< ((_scrollYMax) - (60))>> then
+    set [_scroll_y v] to [0]
+end
+if <(scrollY) \< [0]> then
+    set [_scroll_y v] to (scrollY)
+end
+if <((_scrollYMax) - (60)) \< (scrollY)> then
+    set [_scroll_y v] to ((scrollY) - ((_scrollYMax) - (60)))
+end
+\// [实际上面板的滚动依靠变量`_scroll_y`]::custom
+
+define 拖出底板的积木块
+if <not <(nowTouch) contains [bottomblock]?::operators>> then
+    stop [this script v]
+end
+delete all of [_tmp v]
+add (mouse x) to [_tmp v]
+add (mouse y) to [_tmp v]
+add (_dragging_block_x) to [_tmp v]
+add (_dragging_block_y) to [_tmp v]
+set [_DRAGGING v] to (join (letter (13) of (nowTouch)) (join (letter (14) of (nowTouch)) (letter (15) of (nowTouch))))
+\// [删除当前拖出来的积木，然后准备加入积木]::custom
+delete (_tmp) of [Code v]
+_复制一份Code列表到code_tmp::custom
+repeat until <not <mouse down?>>
+    set [_dragging_block_x v] to ((item (3) of [_tmp v]) + ((mouse x) - (item (1) of [_tmp v])))
+    set [_dragging_block_y v] to ((item (4) of [_tmp v]) + ((mouse y) - (item (2) of [_tmp v])))
+    set [_tmp v] to ([ceiling v] of (((scrollY) + ((180) - (mouse y))) / (20))::operators)
+    set [_ttmp v] to [0]
+    if <(mouse x) \> [215]> then
+        \// [显示插入位置]::custom
+        set [_ttmp v] to [1]
+        if <(_tmp) \> (length of [Code v]::data)> then
+            _将 [EPT] 插到Code列表的第 [last] 项::custom
+        else
+            if <(_tmp) \> [0]> then
+                _将 [EPT] 插到Code列表的第 (_tmp) 项::custom
+            else
+                _将 [EPT] 插到Code列表的第 [1] 项::custom
+            end
+        end
+    else
+        _复制一份code_tmp到Code列表::custom
+    end
+end
+if <(_ttmp) \> [0]> then
+    if <(_tmp) \> (length of [Code v]::data)> then
+        _将 (_DRAGGING) 插到Code列表的第 [last] 项::custom
+    else
+        if <(_tmp) \> [0]> then
+            _将 (_DRAGGING) 插到Code列表的第 (_tmp) 项::custom
+        else
+            _将 (_DRAGGING) 插到Code列表的第 [1] 项::custom
+        end
+    end
+end
+set [_DRAGGING v] to [0]
+_清除Code列表中的无效代码::custom
+
+define _复制一份Code列表到code_tmp
+delete all of [code_tmp v]
+if <not <(length of [Code v]::data) = [0]>> then
+    for each [ii v] in (length of [Code v]::data)
+        add (item (ii) of [Code v]) to [code_tmp v]
+    end
+end
+
+define _将 (CODE) 插到Code列表的第 (n) 项
+_复制一份code_tmp到Code列表::custom
+if <(n::custom) = [last]> then
+    add (CODE::custom) to [Code v]
+else
+    insert (CODE::custom) at (n::custom) of [Code v]
+end
+
+define _复制一份code_tmp到Code列表
+delete all of [Code v]
+if <not <(length of [code_tmp v]::data) = [0]>> then
+    for each [ii v] in (length of [code_tmp v]::data)
+        add (item (ii) of [code_tmp v]) to [Code v]
+    end
+end
+
+define _清除Code列表中的无效代码
+set [ii v] to [0]
+repeat (length of [Code v]::data)
+    change [ii v] by (1)
+    if <(item (ii) of [Code v]) = [EPT]> then
+        delete (ii) of [Code v]
+        change [ii v] by (-1)
+    end
+end
+
+when [right arrow v] key pressed::event
+delete all of [Code v]
+repeat (5)
+    add [IPT] to [Code v]
+    add [OPT] to [Code v]
+    add [ADD] to [Code v]
+    add [SUB] to [Code v]
+    add [LFT] to [Code v]
+    add [RGT] to [Code v]
+    add [LPE] to [Code v]
+end
+
+when [left arrow v] key pressed::event
+delete all of [Code v]

@@ -28,9 +28,12 @@ const matching = (str, start, open, close) => {
 };
 
 // Convert a rendered procedure spec ("my block (a) <b>") into a raw proccode + arg names.
+// `argTypes` records 's' (string/number) vs 'b' (boolean) per argument so the
+// generated prototype uses the matching argument_reporter opcode.
 const parseProcSpec = proc => {
     let proccode = '';
     const argNames = [];
+    const argTypes = [];
     let i = 0;
     while (i < proc.length) {
         const c = proc[i];
@@ -43,6 +46,7 @@ const parseProcSpec = proc => {
             const close = c === '(' ? ')' : '>';
             const end = matching(proc, i, c, close);
             argNames.push(unescape(proc.slice(i + 1, end - 1).trim()));
+            argTypes.push(c === '(' ? 's' : 'b');
             proccode += c === '(' ? '%s' : '%b';
             i = end;
         } else {
@@ -50,7 +54,7 @@ const parseProcSpec = proc => {
             i++;
         }
     }
-    return { proccode, argNames };
+    return { proccode, argNames, argTypes };
 };
 
 // Reverse scratchblocks escaping: \X -> X for X in ()[]<>@/
@@ -153,7 +157,11 @@ const toSB3 = scripts => {
             const t = it.category === 'list' ? 13 : 12;
             return [1, [t, it.value]];
         }
-        if (it instanceof EmptyBooleanInput) return [2, null];
+        // An empty boolean input is serialized as a shadow-less `[1, null]`
+        // literal slot — the form real Scratch projects use for `<>`.
+        // (A `[2, null]` block reference with no block is NOT valid sb3 and
+        // crashes re-parsing.)
+        if (it instanceof EmptyBooleanInput) return [1, null];
         if (it instanceof Stack) {
             if (!it.blocks.length) return [1, null];
             const firstId = serializeStack(it.blocks);
@@ -169,51 +177,62 @@ const toSB3 = scripts => {
     };
 
     const serializeDefinition = (conn, id, topLevel) => {
-        const { proccode, argNames } = parseProcSpec(conn.proc);
-        const defId = genId();
+        const { proccode, argNames, argTypes } = parseProcSpec(conn.proc);
+        const protoId = genId();
         const argIds = [];
-        argNames.forEach(name => {
+        argNames.forEach((name, idx) => {
             const aId = genId();
             argIds.push(aId);
             reg({
                 id: aId,
-                opcode: 'argument_reporter_string_number',
+                // Boolean arguments use the boolean reporter; string/number
+                // arguments use the string-number reporter — matching what
+                // the Scratch editor itself writes.
+                opcode: argTypes[idx] === 'b'
+                    ? 'argument_reporter_boolean'
+                    : 'argument_reporter_string_number',
                 next: null,
-                parent: defId,
+                parent: protoId,
                 inputs: {},
                 fields: { VALUE: [name, null] },
-                shadow: false,
+                shadow: true,
                 topLevel: false,
             });
         });
-        const defInputs = {};
+        const protoInputs = {};
         argIds.forEach(aId => {
-            defInputs[aId] = [1, aId];
+            protoInputs[aId] = [1, aId];
         });
+        // Inner prototype block: carries the mutation and the argument
+        // reporters. The editor reads the real definition from here.
         reg({
-            id: defId,
-            opcode: 'procedures_definition',
+            id: protoId,
+            opcode: 'procedures_prototype',
             next: null,
             parent: id,
-            inputs: defInputs,
+            inputs: protoInputs,
             fields: {},
-            shadow: false,
+            shadow: true,
             topLevel: false,
             mutation: {
                 tag: 'procedures_definition',
                 proccode,
                 argumentids: JSON.stringify(argIds),
                 argumentnames: JSON.stringify(argNames),
-                argumentdefaults: JSON.stringify(argNames.map(() => '')),
+                argumentdefaults: JSON.stringify(
+                    argTypes.map(t => (t === 'b' ? false : ''))
+                ),
                 warp: false,
             },
         });
+        // Outer define block: the visible hat, linked to the prototype via
+        // the custom_block input.
         reg({
             id,
             opcode: 'procedures_definition',
             next: null,
             parent: null,
-            inputs: { custom_block: [1, defId] },
+            inputs: { custom_block: [1, protoId] },
             fields: {},
             shadow: false,
             topLevel: !!topLevel,

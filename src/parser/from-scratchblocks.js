@@ -71,6 +71,29 @@ const unescape = s => {
     return out;
 };
 
+// Split a trailing ` // comment` off a statement line. The separator only
+// counts when it appears OUTSIDE any []/<> bracket pair and is not escaped —
+// otherwise a string input such as `say [a // b]` would be truncated mid-value.
+// Returns { code, comment } with comment === null when there is no comment.
+const splitTrailingComment = line => {
+    let depth = 0;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '\\') {
+            i++; // skip the escaped character
+            continue;
+        }
+        if (ch === '[' || ch === '<') {
+            depth++;
+        } else if (ch === ']' || ch === '>') {
+            if (depth > 0) depth--;
+        } else if (depth === 0 && ch === ' ' && line.startsWith(' // ', i)) {
+            return { code: line.slice(0, i).trim(), comment: line.slice(i + 4).trim() };
+        }
+    }
+    return { code: line, comment: null };
+};
+
 // Tokenize a scratchblocks line. Each (...), <...>, [...] or @icon becomes one token.
 const tokenizeLine = line => {
     const tokens = [];
@@ -154,8 +177,15 @@ const matchTokens = (lineTokens, template) => {
     return map;
 };
 
-// Build candidate templates once per locale.
+// Build candidate templates once per locale. The candidate set derives purely
+// from allBlocks + translations, which only change when extensions are
+// registered — so cache per locale and let extension registration invalidate
+// it (see invalidateCandidateCache).
+const candidatesCache = new Map();
+
 const buildCandidates = locale => {
+    const cached = candidatesCache.get(locale);
+    if (cached) return cached;
     const stmt = [];
     const expr = [];
     Object.keys(allBlocks).forEach(opcode => {
@@ -176,7 +206,18 @@ const buildCandidates = locale => {
         if (type === REPORTER_BLOCK || type === BOOLEAN_BLOCK) expr.push(cand);
         else stmt.push(cand);
     });
-    return { stmt, expr };
+    const result = { stmt, expr };
+    candidatesCache.set(locale, result);
+    return result;
+};
+
+/**
+ * Drop the per-locale candidate caches. Must be called whenever new blocks or
+ * translations are registered (extension registration, locale changes), so the
+ * next parse rebuilds candidates with the latest definitions.
+ */
+export const invalidateCandidateCache = () => {
+    candidatesCache.clear();
 };
 
 class Parser {
@@ -289,9 +330,10 @@ class Parser {
         });
         const Cls = classForType(cand.type);
         const block = new Cls(null, cand.opcode, inputtables);
-        // Let any menus learn their parent opcode for static/dynamic disambiguation.
+        // Let any menus learn their parent opcode for static/dynamic
+        // disambiguation (and label -> canonical value rewriting).
         Object.keys(inputtables).forEach(k => {
-            if (inputtables[k] instanceof Menu) inputtables[k].opcode = cand.opcode;
+            if (inputtables[k] instanceof Menu) inputtables[k].setOpcode(cand.opcode, this.opts.locale);
         });
         return block;
     }
@@ -338,12 +380,14 @@ class Parser {
     parseStatement(baseIndent) {
         const rawLine = this.lines[this.pos];
         let line = rawLine.trim();
-        // Trailing comment handling.
+        // Trailing comment handling. The separator must be OUTSIDE any
+        // []/<> brackets and not escaped, otherwise a string input like
+        // `say [a // b]` would be truncated at the in-string " // ".
         let comment = null;
-        const commentIdx = line.indexOf(' // ');
-        if (commentIdx !== -1) {
-            comment = line.slice(commentIdx + 4).trim();
-            line = line.slice(0, commentIdx).trim();
+        const split = splitTrailingComment(line);
+        if (split.comment !== null) {
+            comment = split.comment;
+            line = split.code;
         }
         // Procedure definition.
         if (line.startsWith('define ')) {
@@ -419,7 +463,7 @@ class Parser {
             inputtables[key] = this.parseExpr(map[key]);
         });
         Object.keys(inputtables).forEach(k => {
-            if (inputtables[k] instanceof Menu) inputtables[k].opcode = cand.opcode;
+            if (inputtables[k] instanceof Menu) inputtables[k].setOpcode(cand.opcode, this.opts.locale);
         });
         const Cls = classForType(cand.type);
         const block = new Cls(null, cand.opcode, inputtables);

@@ -63,12 +63,37 @@ const getMenuItemForLocale = (locale, opcode, value) => {
     return Sanitizer.sanitize(allMenus[opcode][value].defaultMessage);
 };
 
+// Reverse of getMenuItemForLocale: find the canonical menu VALUE whose
+// label (rendered in `locale`) equals `label`. Used by the text->sb3
+// direction so a localized label like "全部" is stored as the value "all".
+// Returns null for dynamic menus (runtime item lists are not in allMenus).
+const _labelToValueCache = {};
+const getMenuValueForLabel = (locale, opcode, label) => {
+    const menu = allMenus[opcode];
+    if (!menu || !label) return null;
+    if (!_labelToValueCache[locale]) _labelToValueCache[locale] = {};
+    let index = _labelToValueCache[locale][opcode];
+    if (!index) {
+        index = {};
+        for (const value of Object.keys(menu)) {
+            index[getMenuItemForLocale(locale, opcode, value)] = value;
+        }
+        _labelToValueCache[locale][opcode] = index;
+    }
+    if (Object.prototype.hasOwnProperty.call(index, label)) return index[label];
+    // Parsed text is unescaped; also try the sanitized rendering for labels
+    // containing scratchblocks-special characters.
+    const sanitized = Sanitizer.sanitize(label);
+    return Object.prototype.hasOwnProperty.call(index, sanitized) ? index[sanitized] : null;
+};
+
 export {
     getMessageForLocale,
     getOptsForLocale,
     getSpecialMessage,
     isSpecialMenuValue,
     getMenuItemForLocale,
+    getMenuValueForLabel,
     getOpcodeFromTranslationKey,
     getTranslationKeyFromValue,
 };
