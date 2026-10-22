@@ -74,6 +74,10 @@ export const compileExtensionInfo = (info, opts = {}) => {
     const blocks = [];
     for (const b of info.blocks || []) {
         if (b.blockType === 'label' || b.blockType === 'button') continue;
+        // Some extensions ship entries without an opcode (menus, spacers,
+        // malformed blocks). They cannot be referenced from a project, and
+        // keeping them would poison the opcode tables with an `undefined` key.
+        if (!b.opcode) continue;
         const argEntries = Object.entries(b.arguments || {});
         const argNames = argEntries.map(([name]) => name);
         const template = convertTemplate(b.text || b.blockText || b.opcode, argNames);
@@ -85,6 +89,15 @@ export const compileExtensionInfo = (info, opts = {}) => {
                 menu: a && a.menu ? a.menu : isMenu ? name : undefined,
             };
         });
+        // Scratch stores an extension menu's selected value in the shadow
+        // block under the MENU's name (e.g. `mouseButton`), not under the
+        // block's argument name (e.g. `MOUSE_BUTTON`). Without this remap the
+        // reverse parser looks up the wrong field key and throws
+        // "Non-existent key ...", which used to take down the whole target.
+        const remap = {};
+        for (const a of args) {
+            if (a.menu && a.menu !== a.name) remap[a.name] = a.menu;
+        }
         const type = mapBlockType(b.blockType);
         const block = {
             opcode: b.opcode,
@@ -93,6 +106,7 @@ export const compileExtensionInfo = (info, opts = {}) => {
             type,
             template,
             args,
+            remap,
         };
         if (type === C_BLOCK) block.branchCount = b.branchCount || 1;
         blocks.push(block);
@@ -115,17 +129,31 @@ export const registerExtensionMeta = meta => {
     invalidateCandidateCache();
     if (meta.url) extensionUrls[meta.id] = meta.url;
     for (const b of meta.blocks) {
-        if (Object.prototype.hasOwnProperty.call(allBlocks, b.opcode)) {
-            console.warn(`registerExtension: opcode already defined, skipping ${b.opcode}`);
-            continue;
+        // Scratch namespaces extension block opcodes as `<extensionId>_<opcode>`
+        // in SB3 (e.g. `lmscomments_commentHat`), while getInfo() declares them
+        // bare (`commentHat`). Register BOTH forms: the namespaced one is what
+        // real projects reference, the bare one keeps pre-namespaced fixtures
+        // working. Registering only the bare form made every real extension
+        // block an "unknown opcode", so it was dropped from the .sb text — and
+        // a dropped C-block takes its whole substack with it.
+        const keys = b.opcode.startsWith(`${meta.id}_`)
+            ? [b.opcode]
+            : [b.opcode, `${meta.id}_${b.opcode}`];
+        for (const opcode of keys) {
+            if (Object.prototype.hasOwnProperty.call(allBlocks, opcode)) {
+                console.warn(`registerExtension: opcode already defined, skipping ${opcode}`);
+                continue;
+            }
+            allBlocks[opcode] = {
+                defaultMessage: b.template,
+                type: b.type,
+                extensionId: meta.id,
+                isHat: b.isHat,
+                // Maps a menu argument name to the shadow block's field key.
+                remap: b.remap || {},
+                defaultOptions: { category: meta.id },
+            };
         }
-        allBlocks[b.opcode] = {
-            defaultMessage: b.template,
-            type: b.type,
-            extensionId: meta.id,
-            isHat: b.isHat,
-            defaultOptions: { category: meta.id },
-        };
         for (const a of b.args) {
             if (!a.menu) continue;
             const menuDef = meta.menus[a.menu];
@@ -133,12 +161,14 @@ export const registerExtensionMeta = meta => {
             const items = Array.isArray(menuDef)
                 ? menuDef
                 : menuDef.items || [];
-            allMenus[b.opcode] = allMenus[b.opcode] || {};
-            for (const item of items) {
-                const val =
-                    typeof item === 'string' ? item : item && (item.value !== null && item.value !== undefined ? item.value : item.text);
-                if (val === null || val === undefined) continue;
-                allMenus[b.opcode][val] = { defaultMessage: String(val) };
+            for (const opcode of keys) {
+                allMenus[opcode] = allMenus[opcode] || {};
+                for (const item of items) {
+                    const val =
+                        typeof item === 'string' ? item : item && (item.value !== null && item.value !== undefined ? item.value : item.text);
+                    if (val === null || val === undefined) continue;
+                    allMenus[opcode][val] = { defaultMessage: String(val) };
+                }
             }
         }
     }
