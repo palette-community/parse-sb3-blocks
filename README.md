@@ -4,8 +4,6 @@ English | **[中文](README.zh-CN.md)**
 
 **parse-sb3-blocks** parses Scratch 3.0 block formats, and convert it to [scratchblocks](https://github.com/scratchblocks/scratchblocks) format.
 
-English | **[中文](README.zh-CN.md)**
-
 > **Fork by palette-community developers.** This repository is a maintained fork of apple502j/parse-sb3-blocks. Our fork extends it with a **bidirectional parser**: in addition to the original SB3-JSON → scratchblocks direction, it can parse scratchblocks text back into the SB3 block graph, enabling lossless structural round trips. It is used as the parser for the [palette-community/scratch-toolchain](https://github.com/palette-community/scratch-toolchain).
 
 ## Usage
@@ -58,6 +56,55 @@ import { toSB3 } from 'parse-sb3-blocks';
 
 const { blocks, comments, scriptStarts } = toSB3(scripts);
 ```
+
+### Full-fidelity round trips (sb3f v1)
+
+Ordinary scratchblocks text is a **projection**: it intentionally omits block
+ids, shadow flags and their default values, x/y coordinates, mutation details,
+field ids (variable/list/broadcast registry entries), comment metadata,
+unreachable ("dead") blocks, blocks shared by several parents, and every block
+whose opcode is not registered. A round trip through it preserves structure,
+not bytes.
+
+For byte-faithful storage this fork adds **sb3f v1**, a small sb-style text
+format. It keeps scratchblocks' `@` directive and `//` comment style but carries
+the **untouched JSON of every block**. The JSON payload is authoritative — no
+block is parsed from the readable projection — so a block can never fail to
+round-trip because its opcode is unknown or its syntax is exotic.
+
+#### Syntax added by this fork
+
+These `@` directives are **new**; they are not part of upstream scratchblocks syntax.
+
+| Line | Meaning |
+|---|---|
+| `// sb3f/1` | format header; must be the first line |
+| `@project <json>` | project object with every target's `blocks` emptied to `{}`. All other fields (`comments`, `variables`, `lists`, `broadcasts`, `monitors`, `extensions`, `meta`, ...) are kept verbatim |
+| `@target <index>` | subsequent `@block` lines belong to `project.targets[index]` |
+| `@block <keyJson> <blockJson>` | one verbatim entry of that target's `blocks` map. `<keyJson>` is the JSON-encoded map key (it may differ from `block.id`); `<blockJson>` is the original block object, key order included |
+| `// ...` | ignored human-readable scratchblocks projection |
+| blank line | ignored |
+
+Every entry of every `blocks` map is emitted, including shadow blocks, dead
+blocks, shared blocks and non-object placeholders. Nothing is deduplicated or
+regenerated.
+
+```js
+import {
+  projectToFullText, fullTextToProject,
+  fullTextToScratchblocks, verifyFullText,
+} from 'parse-sb3-blocks';
+
+const text = projectToFullText(project);            // sb3f v1 text
+const restored = fullTextToProject(text);           // byte-identical project
+const report = verifyFullText(project);             // { ok, originalBytes, restoredBytes, path, detail }
+const plain = await fullTextToScratchblocks(text);  // downgrade: ordinary scratchblocks
+```
+
+`verifyFullText` reports the first diverging JSON path when a mismatch occurs.
+`test/full-fidelity/roundtrip.js` asserts byte identity on every real project
+under `public/`, including `main.sb3` (5,367 blocks, 121 dead blocks, 11
+extensions) and `联机枪战v1.0.6.sb3` (1,926 blocks, 15 extensions).
 
 ### Project conversion (auto extension loading)
 
