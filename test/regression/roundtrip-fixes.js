@@ -2,16 +2,9 @@
 // Each case pins a bug that used to corrupt or lose data on the
 // SB3 -> text -> SB3 (or text -> SB3) path.
 
-import parseScript from '../../src/parser/parse.js';
 import toScratchblocks from '../../src/parser/to-scratchblocks.js';
 import parseScratchblocks from '../../src/parser/from-scratchblocks.js';
 import { test } from '../click.js';
-
-const mkProject = blocks => ({
-    targets: [{ name: 'Stage', isStage: true, blocks, comments: {} }],
-    extensions: [],
-    meta: {},
-});
 
 // H1: number input 0 must not collapse to an empty input.
 test('number 0 input renders as (0), not ()', () => {
