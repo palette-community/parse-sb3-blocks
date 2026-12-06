@@ -14,6 +14,7 @@ import {
 import Stack from '../input/stack.js';
 import Icon from '../input/icon.js';
 import { projectExtensionsForOpcodes } from '../extension-registry.js';
+import { BOOLEAN_BLOCK } from '../block-mapping/block-enum.js';
 
 const matching = (str, start, open, close) => {
     let depth = 0;
@@ -154,6 +155,35 @@ const toSB3 = scripts => {
             return [1, mId];
         }
         if (it instanceof Variable) {
+            if (it.category === 'custom') {
+                // A custom-block argument MUST be a real referenced block
+                // (argument_reporter_string_number / _boolean), not a
+                // `[12, name]` shadow. That shadow shape independently means
+                // "reference the reporter named `name`", so on the way back in
+                // the two are indistinguishable and the `::custom` marker was
+                // silently lost — `(name::custom)` came back as `(name)`.
+                // Emitting the referenced block keeps the round-trip faithful
+                // and matches what real projects store. The input must use the
+                // inserted-block form `[3, id, [default]]` (not `[1, id]`):
+                // `[1, <string>]` means "a menu shadow with this id", and the
+                // forward path would then look for a menu field on the
+                // argument reporter and throw.
+                const argId = genId();
+                reg({
+                    id: argId,
+                    opcode:
+                        it.type === BOOLEAN_BLOCK
+                            ? 'argument_reporter_boolean'
+                            : 'argument_reporter_string_number',
+                    next: null,
+                    parent: parentId,
+                    inputs: {},
+                    fields: { VALUE: [it.value, null] },
+                    shadow: false,
+                    topLevel: false,
+                });
+                return [3, argId, [10, it.value]];
+            }
             const t = it.category === 'list' ? 13 : 12;
             return [1, [t, it.value]];
         }
@@ -225,6 +255,20 @@ const toSB3 = scripts => {
                 warp: false,
             },
         });
+        // The custom block's BODY hangs off the prototype's `next` chain —
+        // that is where the Scratch editor keeps a define's contents.
+        // (`procedures_definition.inputs` only carries `custom_block`.)
+        // Without this the body parsed back out of the .sb text was dropped
+        // again on serialization, so define bodies never survived a
+        // round-trip even once they were rendered.
+        const bodyStack = conn.inputtables && conn.inputtables.SUBSTACK;
+        if (bodyStack && bodyStack.blocks && bodyStack.blocks.length) {
+            const firstBodyId = serializeStack(bodyStack.blocks);
+            if (firstBodyId) {
+                blocks[protoId].next = firstBodyId;
+                blocks[firstBodyId].parent = protoId;
+            }
+        }
         // Outer define block: the visible hat, linked to the prototype via
         // the custom_block input.
         reg({

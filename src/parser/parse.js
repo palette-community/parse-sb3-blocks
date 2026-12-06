@@ -62,7 +62,7 @@ const getInputtablesForBlock = (block, blocks, asScript) => {
     });
     Object.keys(block.inputs).forEach(key => {
         const value = block.inputs[key];
-        if (value[1] == null) {
+        if (value[1] === null || value[1] === undefined) {
             // Empty input slot: `[1, null]` is the sb3 form of an empty
             // boolean (`<>`); `[2, null]` is a malformed dangling block
             // reference. Both mean "nothing plugged in here".
@@ -236,11 +236,19 @@ const getDefinition = (block, blocks) => {
         }
     });
     let argIdx = 0;
+    // The definition's BODY hangs off the prototype: `procedures_prototype.next`
+    // starts the stack of blocks that make up the custom block. It is not in
+    // `procedures_definition.inputs` (that only holds `custom_block`), which is
+    // why the body used to be dropped entirely — a project with custom blocks
+    // lost every block inside every define.
+    const bodyId = definition.next;
+    const body = bodyId && blocks[bodyId] ? parseScript(bodyId, blocks) : [];
     return new Definition(
         block.id,
         Sanitizer.labelSanitize(definition.mutation.proccode).replace(/%([nsb])/g, () => {
             return argIdx < rendered.length ? rendered[argIdx++] : '';
         }),
+        { SUBSTACK: new Stack(body) },
     );
 };
 
@@ -259,12 +267,11 @@ const getProcCallArgs = (block, blocks) => {
     const argObjs = [];
     let i = 0;
     // %n / %s / %b all consume one argument, in proccode order.
-    Array.from(proccode.matchAll(/%([nsb])/g)).forEach(matchObj => {
-        const s_b = matchObj[1];
+    Array.from(proccode.matchAll(/%([nsb])/g)).forEach(() => {
         const id = argIDs[i++];
         let argObj;
         const input = block.inputs[id];
-        if (!input || input[1] == null) {
+        if (!input || input[1] === null || input[1] === undefined) {
             // Missing or empty argument slot (malformed procedures_call):
             // degrade to an empty input instead of crashing.
             argObj = new EmptyBooleanInput();

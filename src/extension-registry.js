@@ -131,15 +131,37 @@ export const registerExtensionMeta = meta => {
     for (const b of meta.blocks) {
         // Scratch namespaces extension block opcodes as `<extensionId>_<opcode>`
         // in SB3 (e.g. `lmscomments_commentHat`), while getInfo() declares them
-        // bare (`commentHat`). Register BOTH forms: the namespaced one is what
-        // real projects reference, the bare one keeps pre-namespaced fixtures
-        // working. Registering only the bare form made every real extension
-        // block an "unknown opcode", so it was dropped from the .sb text — and
-        // a dropped C-block takes its whole substack with it.
-        const keys = b.opcode.startsWith(`${meta.id}_`)
-            ? [b.opcode]
-            : [b.opcode, `${meta.id}_${b.opcode}`];
-        for (const opcode of keys) {
+        // bare (`commentHat`). Register exactly ONE canonical key — the
+        // namespaced form, unless the declaration already carries the prefix
+        // (fixtures do: `myext_hello`).
+        //
+        // Registering the bare form as well looked harmless but was not: the
+        // reverse parser builds its candidate list from every key in allBlocks,
+        // so the duplicate produced two candidates with identical templates AND
+        // identical categories (both report the extension id). The `::extId`
+        // hint in the .sb text therefore cannot tell them apart, and the first
+        // match won — the bare opcode. Every extension block then came back
+        // from the reverse path WITHOUT its prefix, silently changing opcodes
+        // (e.g. `lmscomments_commentHat` -> `commentHat`).
+        //
+        // Registering only the bare form was equally wrong in the other
+        // direction: real projects reference the namespaced opcode, so forward
+        // rendering saw an unknown opcode and dropped the block — and a dropped
+        // C-block takes its whole substack with it.
+        //
+        // Three shapes exist in the wild:
+        //   1. TurboWarp "core" extensions use the opcode AS the extension id
+        //      (`id: 'control_while'`, `opcode: 'control_while'`) and projects
+        //      reference them bare — prefixing would produce the never-used
+        //      `control_while_control_while`.
+        //   2. Fixtures pre-namespace (`id: 'myext'`, `opcode: 'myext_hello'`).
+        //   3. Real extensions declare bare (`opcode: 'commentHat'`) and
+        //      projects reference `lmscomments_commentHat`.
+        const opcode =
+            b.opcode === meta.id || b.opcode.startsWith(`${meta.id}_`)
+                ? b.opcode
+                : `${meta.id}_${b.opcode}`;
+        {
             if (Object.prototype.hasOwnProperty.call(allBlocks, opcode)) {
                 console.warn(`registerExtension: opcode already defined, skipping ${opcode}`);
                 continue;
@@ -161,14 +183,12 @@ export const registerExtensionMeta = meta => {
             const items = Array.isArray(menuDef)
                 ? menuDef
                 : menuDef.items || [];
-            for (const opcode of keys) {
-                allMenus[opcode] = allMenus[opcode] || {};
-                for (const item of items) {
-                    const val =
-                        typeof item === 'string' ? item : item && (item.value !== null && item.value !== undefined ? item.value : item.text);
-                    if (val === null || val === undefined) continue;
-                    allMenus[opcode][val] = { defaultMessage: String(val) };
-                }
+            allMenus[opcode] = allMenus[opcode] || {};
+            for (const item of items) {
+                const val =
+                    typeof item === 'string' ? item : item && (item.value !== null && item.value !== undefined ? item.value : item.text);
+                if (val === null || val === undefined) continue;
+                allMenus[opcode][val] = { defaultMessage: String(val) };
             }
         }
     }

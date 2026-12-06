@@ -44,7 +44,13 @@ const classForType = type => {
 const tokenizeTemplate = msg => {
     const tokens = [];
     let last = 0;
-    const re = /\{([A-Z0-9_-]+)\}/g;
+    // Argument names are NOT always upper-snake-case. TurboWarp extensions
+    // routinely use lowerCamelCase (`databaseName`, `getValue`, `storeValue`),
+    // and an upper-case-only class silently turned those placeholders into
+    // literal text — the template then matched nothing and every block of such
+    // an extension was dropped as an "Unknown scratchblocks statement".
+    // (Empty `{}` still does not match: it needs at least one character.)
+    const re = /\{([A-Za-z0-9_-]+)\}/g;
     let m;
     while ((m = re.exec(msg))) {
         if (m.index > last) tokens.push({ type: 'text', value: msg.slice(last, m.index) });
@@ -313,6 +319,19 @@ class Parser {
             if (!map) continue;
             matches.push({ cand, map });
         }
+        if (!matches.length) {
+            // Fallback for custom-block arguments. `argument_reporter_*` is
+            // marked noTranslation, so it never enters the candidate list —
+            // which meant every `(name::custom)` argument reporter failed to
+            // match and was silently dropped, gutting any project whose custom
+            // blocks take arguments. By the time we get here parseExpr has
+            // already stripped the `::custom` suffix, so `inner` is the bare
+            // argument name and `options.category` is 'custom'. Only used when
+            // nothing else matched, so it cannot steal a match from a real block.
+            if (options && options.category === 'custom' && String(inner).trim()) {
+                return new Variable(null, unescape(inner), 'custom', REPORTER_BLOCK);
+            }
+        }
         if (!matches.length) return null;
         // Use a trailing ::category hint to disambiguate identical-looking templates
         // (e.g. `length of [x v]::data` vs `length of [x v]::operators`).
@@ -395,6 +414,21 @@ class Parser {
             const block = new Definition(null, proc);
             block.comment = comment;
             this.pos++;
+            // The body is an indented stack terminated by `end`, exactly like
+            // a C block. Parsing only the `define` line dropped every block
+            // inside every custom block — the single biggest source of
+            // round-trip loss for any project that uses custom blocks.
+            // An empty body renders without `end`, and expectLine tolerates
+            // its absence.
+            //
+            // Only consume when a body is actually there: consumeSubstack
+            // skips blank lines unconditionally, so calling it for an
+            // empty-bodied define would eat the blank line that separates it
+            // from the next script and merge the two.
+            if (this.hasIndentedBody(baseIndent)) {
+                this.consumeSubstack(block, 'SUBSTACK', baseIndent);
+                this.expectLine('end');
+            }
             return block;
         }
         // Procedure call (identified by trailing ::custom).
@@ -487,6 +521,15 @@ class Parser {
         if (line && line.trim() === text) {
             this.pos++;
             return true;
+        }
+        return false;
+    }
+
+    hasIndentedBody(baseIndent) {
+        for (let p = this.pos; p < this.lines.length; p++) {
+            const line = this.lines[p];
+            if (line.trim() === '') continue;
+            return this.indentOf(line) > baseIndent;
         }
         return false;
     }

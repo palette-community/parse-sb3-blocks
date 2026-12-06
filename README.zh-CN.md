@@ -4,8 +4,6 @@
 
 **parse-sb3-blocks** 解析 Scratch 3.0 的积木格式，并将其转换为 [scratchblocks](https://github.com/scratchblocks/scratchblocks) 格式。
 
-[English](README.md) | 中文
-
 > **palette-community 开发者维护的 fork。** 本仓库是 apple502j/parse-sb3-blocks 的一个持续维护分支。我们在原项目的基础上扩展出了**双向解析器**：除了原有的「SB3 JSON → scratchblocks 文本」方向外，还能将 scratchblocks 文本反向解析回 SB3 积木图，从而实现结构无损的往返转换。它被用作 [palette-community/scratch-toolchain](https://github.com/palette-community/scratch-toolchain) 的解析器。
 
 ## 用法
@@ -58,6 +56,41 @@ import { toSB3 } from 'parse-sb3-blocks';
 
 const { blocks, comments, scriptStarts } = toSB3(scripts);
 ```
+
+### 全保真双向转换（sb3f v1）
+
+普通 scratchblocks 文本是一种**投影**：它会刻意丢弃积木 id、shadow 标记及其默认值、x/y 坐标、mutation 细节、字段里的变量/列表/广播 id、注释元数据、不可达（"死"）积木、被多个父积木共享的积木，以及所有 opcode 未注册的积木。通过它往返只能保证结构一致，不能保证字节一致。
+
+为了实现字节级保真，本 fork 新增了 **sb3f v1**——一种保持 sb 风格的小型文本格式。它沿用 scratchblocks 的 `@` 指令与 `//` 注释风格，但承载的是**每一块积木原封不动的 JSON**。JSON 载荷是唯一权威：可读文本不参与解析，因此任何积木都不会因为 opcode 陌生或语法特殊而解析失败。
+
+#### 本 fork 新增的语法
+
+这些 `@` 指令是**新增的**，不属于上游 scratchblocks 语法。
+
+| 行 | 含义 |
+|---|---|
+| `// sb3f/1` | 格式头，必须是第一行 |
+| `@project <json>` | 项目对象，其中每个 target 的 `blocks` 被清空为 `{}`；其余字段（`comments`、`variables`、`lists`、`broadcasts`、`monitors`、`extensions`、`meta` 等）原样保留 |
+| `@target <index>` | 其后的 `@block` 行属于 `project.targets[index]` |
+| `@block <keyJson> <blockJson>` | 该 target `blocks` 映射中的一条原样记录。`<keyJson>` 是映射键的 JSON 编码（可能不等于 `block.id`）；`<blockJson>` 是原始积木对象，键顺序保持不变 |
+| `// ...` | 被忽略的可读 scratchblocks 投影 |
+| 空行 | 被忽略 |
+
+每个 `blocks` 映射的每一条记录都会被输出，包括 shadow 积木、死积木、共享积木与非对象占位；不会去重，也不会重新生成。
+
+```js
+import {
+  projectToFullText, fullTextToProject,
+  fullTextToScratchblocks, verifyFullText,
+} from 'parse-sb3-blocks';
+
+const text = projectToFullText(project);            // sb3f v1 文本
+const restored = fullTextToProject(text);           // 字节一致的项目对象
+const report = verifyFullText(project);             // { ok, originalBytes, restoredBytes, path, detail }
+const plain = await fullTextToScratchblocks(text);  // 降级：普通 scratchblocks 文本
+```
+
+`verifyFullText` 在出现差异时报告首个不同的 JSON 路径。`test/full-fidelity/roundtrip.js` 对 `public/` 下所有真实工程断言字节一致，包括 `main.sb3`（5,367 块、121 个死积木、11 个扩展）与 `联机枪战v1.0.6.sb3`（1,926 块、15 个扩展）。
 
 ### 工程级转换（自动加载扩展）
 这些辅助函数作用于完整的 SB3 工程对象（即解析后的 `project.json`）。它们会自动加载工程顶层 `extensions` 数组中列出的所有 JS 扩展（借助 scratch-sandbox），因此无需任何手动提取步骤。
