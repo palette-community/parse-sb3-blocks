@@ -2,6 +2,13 @@ import parseScript from './parser/parse.js';
 import toScratchblocks from './parser/to-scratchblocks.js';
 import parseScratchblocks, { invalidateCandidateCache } from './parser/from-scratchblocks.js';
 import toSB3 from './parser/to-sb3.js';
+import {
+    SB3F_VERSION,
+    projectToFullText,
+    fullTextToProject,
+    fullTextToScratchblocks,
+    verifyFullText,
+} from './full-fidelity.js';
 
 import Block from './block-type/block.js';
 import BooleanBlock from './block-type/boolean-block.js';
@@ -155,6 +162,11 @@ export const projectToSnippets = async (project, opts = {}) => {
 };
 
 export {
+    SB3F_VERSION,
+    projectToFullText,
+    fullTextToProject,
+    fullTextToScratchblocks,
+    verifyFullText,
     toScratchblocks,
     parseScratchblocks,
     invalidateCandidateCache,
