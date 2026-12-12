@@ -1,4 +1,12 @@
 # Changelog
+## 0.6.0 (2026-12-10)
+- (feat) add optional `opts.onBlock` render callback for mapping block ids to text lines
+- (bug) stop mutating the caller's SB3 project when parsing scripts
+- (bug) isolate `toScratchblocksProject` rendering errors per target
+- (bug) render a visible `...` placeholder for unknown opcodes without dropping their sub-stacks
+- (bug) degrade dangling or fieldless menu references instead of throwing
+- (chore) update package metadata to palette-community
+
 ## 0.5.2 (2022-10-03)
 - (bug) fix escaping of double slashes
 - (refactor) update dependencies
