@@ -1,6 +1,13 @@
 import { BOOLEAN_BLOCK, C_BLOCK, E_BLOCK, REPORTER_BLOCK } from './block-enum.js';
 
 export default {
+    // Synthetic opcode used by parse.js for unrecognized statement blocks.
+    // Renders as scratchblocks' built-in `...` grey placeholder. Declared as a
+    // C-block so the reverse parser consumes any sub-stacks emitted under it.
+    __unknown__: {
+        defaultMessage: '...',
+        type: C_BLOCK,
+    },
     motion_movesteps: {
         defaultMessage: 'move {STEPS} steps',
     },

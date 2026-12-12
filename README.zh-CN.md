@@ -2,11 +2,34 @@
 
 # parse-sb3-blocks
 
+[![Build](https://img.shields.io/github/actions/workflow/status/palette-community/parse-sb3-blocks/ci.yml?branch=main)](https://github.com/palette-community/parse-sb3-blocks/actions)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/palette-community/parse-sb3-blocks?label=release)](https://github.com/palette-community/parse-sb3-blocks/releases)
+[![npm](https://img.shields.io/npm/v/parse-sb3-blocks?color=cb3837&logo=npm)](https://www.npmjs.com/package/parse-sb3-blocks)
+
 **parse-sb3-blocks** 解析 Scratch 3.0 的积木格式，并将其转换为 [scratchblocks](https://github.com/scratchblocks/scratchblocks) 格式。
 
 > **palette-community 开发者维护的 fork。** 本仓库是 apple502j/parse-sb3-blocks 的一个持续维护分支。我们在原项目的基础上扩展出了**双向解析器**：除了原有的「SB3 JSON → scratchblocks 文本」方向外，还能将 scratchblocks 文本反向解析回 SB3 积木图，从而实现结构无损的往返转换。它被用作 [palette-community/scratch-toolchain](https://github.com/palette-community/scratch-toolchain) 的解析器。
 
+## 特性
+
+- 在 SB3 积木图与可读的 scratchblocks 文本之间双向转换
+- **sb3f v1** 字节级保真格式：每块积木都携带原样 JSON 载荷
+- 自动加载工程 `extensions` 数组中声明的扩展
+- 按角色隔离错误：某个角色渲染失败不会清空整个工程的文本
+- 对未知 opcode、悬空菜单引用与畸形输入做优雅降级，避免静默丢块
+- 提供 `onBlock` 回调，可将积木 id 映射到渲染后的文本行，供 diff 引擎使用
+
+## 安装
+
+```bash
+npm install parse-sb3-blocks
+# 或
+pnpm add parse-sb3-blocks
+```
+
 ## 用法
+
 ### 示例
 ```js
 import {toScratchblocks} from 'parse-sb3-blocks';
@@ -22,7 +45,7 @@ console.log(toScratchblocks('ND,(]G?KLIy(IZrd2sl.', sb3blocks, 'en', {tabs: ' '.
 ```
 
 ### toScratchblocks
-**toScratchblocks** 是一个函数，最多接受三到四个参数：
+**toScratchblocks** 是一个函数，最多接受三到五个参数：
 
 - scriptStart：开始解析的积木 ID。**必须是某个可连接积木（Connectable）的 ID**（包含帽子积木）。
 - blocks：序列化后的 SB3 格式（project.json 格式）积木数据。
@@ -35,6 +58,7 @@ console.log(toScratchblocks('ND,(]G?KLIy(IZrd2sl.', sb3blocks, 'en', {tabs: ' '.
 
 - tabs：C/E 积木缩进所用的制表符。**注意：虽然 parse-sb3-blocks 可以使用非空格/制表符缩进，但 scratchblocks 只接受制表符或空格。** 传入空字符串可去掉缩进。默认为四个空格。
 - variableStyle：设为 `none`（默认）时，变量末尾绝不会带 `::variables`；设为 `always` 时总会带 `::variables`；设为 `as-needed` 时，若积木名存在冲突才会带 `::variables`。
+- onBlock：可选回调 `(id, renderedText, startLine, endLine)`，每渲染一块积木调用一次；行号以本次调用返回文本为准，从 1 开始。该回调只做观察，不改变输出。
 
 ### 双向转换
 本库支持 SB3 积木图与 scratchblocks 文本格式之间的无损往返。
@@ -45,7 +69,7 @@ console.log(toScratchblocks('ND,(]G?KLIy(IZrd2sl.', sb3blocks, 'en', {tabs: ' '.
 ```js
 import { parseScratchblocks } from 'parse-sb3-blocks';
 
-const scripts = parseScratchblocks('when @greenFlag clicked\nmove (10) steps', { locale: 'en' });
+const doc = parseScratchblocks('when @greenFlag clicked\nmove (10) steps', { locale: 'en' });
 ```
 
 #### toSB3
@@ -54,7 +78,7 @@ const scripts = parseScratchblocks('when @greenFlag clicked\nmove (10) steps', {
 ```js
 import { toSB3 } from 'parse-sb3-blocks';
 
-const { blocks, comments, scriptStarts } = toSB3(scripts);
+const sb3 = toSB3(doc);
 ```
 
 ### 全保真双向转换（sb3f v1）
@@ -90,13 +114,13 @@ const report = verifyFullText(project);             // { ok, originalBytes, rest
 const plain = await fullTextToScratchblocks(text);  // 降级：普通 scratchblocks 文本
 ```
 
-`verifyFullText` 在出现差异时报告首个不同的 JSON 路径。`test/full-fidelity/roundtrip.js` 对 `public/` 下所有真实工程断言字节一致，包括 `main.sb3`（5,367 块、121 个死积木、11 个扩展）与 `联机枪战v1.0.6.sb3`（1,926 块、15 个扩展）。
+`verifyFullText` 在出现差异时报告首个不同的 JSON 路径。全保真测试套件对 `public/` 下所有真实工程断言字节一致，包括 `main.sb3`（5,367 块、121 个死积木、11 个扩展）与 `联机枪战v1.0.6.sb3`（1,926 块、15 个扩展）。
 
 ### 工程级转换（自动加载扩展）
-这些辅助函数作用于完整的 SB3 工程对象（即解析后的 `project.json`）。它们会自动加载工程顶层 `extensions` 数组中列出的所有 JS 扩展（借助 scratch-sandbox），因此无需任何手动提取步骤。
+这些辅助函数作用于完整的 SB3 工程对象（即解析后的 `project.json`）。它们会自动加载工程顶层 `extensions` 数组中列出的所有 JS 扩展（借助 scratch-sandbox），因此无需任何手动提取步骤。两个辅助函数都不会修改传入的工程对象。
 
 #### toScratchblocksProject
-把每个角色的脚本渲染成一段拼接好的 scratchblocks 文本。
+把每个角色的脚本渲染成一段拼接好的 scratchblocks 文本。某个角色无法渲染时会被跳过并给出警告，其他角色仍正常渲染。
 
 ```js
 import { toScratchblocksProject } from 'parse-sb3-blocks';
@@ -169,3 +193,12 @@ all-blocks.js 默认导出 allBlocks，这是一个以 opcode 为键、对象（
 
 ### env
 - `mode`：除非设为 `dev`，否则结果会被压缩。添加 `docs` 可更新 demo 所用的 JS 文件。
+
+## 贡献
+
+请参阅[组织规范](https://github.com/palette-community/spec)，
+并遵循约定式提交（Conventional Commits）与 Git Flow 工作流。修改文档时请同步维护本 README 的中英文版本。
+
+## 许可证
+
+[BSD-3-Clause](LICENSE) © 2020 apple502j，2026 palette-community 开发者
