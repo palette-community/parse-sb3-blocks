@@ -6,6 +6,7 @@ import ReporterBlock from '../block-type/reporter-block.js';
 import Variable from '../block-type/variable.js';
 import Definition from '../block-type/definition.js';
 import ProcedureCall from '../block-type/procedure-call.js';
+import UnknownBlock from '../block-type/unknown-block.js';
 
 import Icon from '../input/icon.js';
 import Menu from '../input/menu.js';
@@ -31,6 +32,9 @@ import Sanitizer from '../sanitizer.js';
 
 const BLOCK_INSERTED_NO_DEFAULT = 2;
 const BLOCK_INSERTED_DEFAULT = 3;
+
+// Registered in all-blocks.js; renders as scratchblocks' `...` placeholder.
+const UNKNOWN_OPCODE = '__unknown__';
 
 const opcodeToIcon = {
     event_whenflagclicked: new Icon('greenFlag'),
@@ -90,23 +94,36 @@ const getInputtablesForBlock = (block, blocks, asScript) => {
             // value[1] is string, so it's menu
             const menuBlockId = value[1];
             const menu = blocks[menuBlockId];
-            if (menu.opcode === 'note') {
+            // A malformed/truncated project can reference a menu block that is
+            // missing or has no `fields`. That used to throw a TypeError and
+            // sink the whole target (an empty .sb). Degrade to a visible
+            // placeholder menu so the parent block keeps its structure.
+            if (!menu || !menu.fields) {
+                console.warn('Dangling or fieldless menu reference:', menuBlockId);
+                inputtables[key] = new Menu(menuBlockId, null, '?');
+            } else if (menu.opcode === 'note') {
                 // Note is not a menu.
-                inputtables[key] = new NumberInput(menu.fields.NOTE[0]);
+                if (menu.fields.NOTE) {
+                    inputtables[key] = new NumberInput(menu.fields.NOTE[0]);
+                } else {
+                    inputtables[key] = new Menu(menuBlockId, null, '?');
+                }
             } else {
                 const fieldKey = Object.prototype.hasOwnProperty.call(blockInfo.remap || {}, key)
                     ? blockInfo.remap[key]
                     : key;
                 if (!Object.prototype.hasOwnProperty.call(menu.fields, fieldKey)) {
-                    // Note to whoever is reading this:
-                    // go to all-blocks.js and add "remap" object, from key to field key
-                    throw new Error(
+                    // Missing field: keep the parent block instead of throwing.
+                    // The old throw blanked out every .sb of the target.
+                    console.warn(
                         `Non-existent key ${fieldKey}/${key} for menu opcode ${opcode}, known: ${Object.keys(
                             menu.fields
-                        )}. This is probably a bug and you should report this!`
+                        )}`
                     );
+                    inputtables[key] = new Menu(menuBlockId, null, '?');
+                } else {
+                    inputtables[key] = new Menu(menuBlockId, opcode, menu.fields[fieldKey][0]);
                 }
-                inputtables[key] = new Menu(menuBlockId, opcode, menu.fields[fieldKey][0]);
             }
         } else {
             // value[1] is probably array
@@ -183,13 +200,13 @@ const parseInsertedBlock = (blockId, blocks) => {
     return new blockConstructor(blockId, opcode, getInputtablesForBlock(block, blocks));
 };
 
-const getDefinition = (block, blocks) => {
+const getDefinition = (block, blocks, id) => {
     const customBlock = block.inputs && block.inputs.custom_block;
     if (!customBlock || !customBlock[1]) {
         // Malformed/edge-case procedures_definition without a custom_block
         // input; don't crash the whole parse — emit a placeholder definition.
         return new Definition(
-            block.id,
+            id,
             Sanitizer.labelSanitize(
                 (block.mutation && block.mutation.proccode) || '???',
             ),
@@ -198,7 +215,7 @@ const getDefinition = (block, blocks) => {
     const definitionId = customBlock[1];
     const definition = blocks[definitionId];
     if (!definition || !definition.mutation) {
-        return new Definition(block.id, '???');
+        return new Definition(id, '???');
     }
     // Arguments render positionally: the proccode's placeholders (%n / %s /
     // %b) appear in the same order as argumentids. In real SB3 both string
@@ -244,7 +261,7 @@ const getDefinition = (block, blocks) => {
     const bodyId = definition.next;
     const body = bodyId && blocks[bodyId] ? parseScript(bodyId, blocks) : [];
     return new Definition(
-        block.id,
+        id,
         Sanitizer.labelSanitize(definition.mutation.proccode).replace(/%([nsb])/g, () => {
             return argIdx < rendered.length ? rendered[argIdx++] : '';
         }),
@@ -317,20 +334,34 @@ const parseScript = (scriptStart, blocks, comments) => {
             // stop this script instead of crashing the whole conversion.
             break;
         }
-        block.id = blockId;
+        // Never write back to the caller's SB3 object: the id is passed to the
+        // model via its constructor instead. `projectToSnippets` and
+        // `toScratchblocksProject` hand us the live project graph, so mutating
+        // it here leaked `id` fields into the caller's input.
         let parsedBlock;
         const opcode = block.opcode;
         const blockInfo = allBlocks[opcode];
         if (!blockInfo) {
             console.warn('Unknown opcode: ', opcode);
-            blockId = block.next;
-            continue;
-        }
-        if (opcode === 'procedures_definition') {
-            parsedBlock = getDefinition(block, blocks);
+            // Emit a visible `...` placeholder and recurse into SUBSTACK*
+            // inputs: the old code skipped the whole block, silently dropping
+            // every child nested in its belly. Continue down `next` below.
+            const inputtables = {};
+            const inputs = block.inputs || {};
+            Object.keys(inputs).forEach(key => {
+                if (!key.startsWith('SUBSTACK')) return;
+                const ref = inputs[key];
+                if (!Array.isArray(ref) || typeof ref[1] !== 'string') return;
+                if (!blocks[ref[1]]) return;
+                inputtables[key] = new Stack(parseScript(ref[1], blocks, comments));
+            });
+            if (!inputtables.SUBSTACK) inputtables.SUBSTACK = new Stack([]);
+            parsedBlock = new UnknownBlock(blockId, UNKNOWN_OPCODE, inputtables);
+        } else if (opcode === 'procedures_definition') {
+            parsedBlock = getDefinition(block, blocks, blockId);
         } else if (opcode === 'procedures_call') {
             parsedBlock = new ProcedureCall(
-                block.id,
+                blockId,
                 (block.mutation && block.mutation.proccode) || '???',
                 getProcCallArgs(block, blocks)
             );
@@ -339,35 +370,35 @@ const parseScript = (scriptStart, blocks, comments) => {
             switch (blockType) {
                 case BLOCK:
                     parsedBlock = new Block(
-                        block.id,
+                        blockId,
                         opcode,
                         getInputtablesForBlock(block, blocks)
                     );
                     break;
                 case C_BLOCK:
                     parsedBlock = new CBlock(
-                        block.id,
+                        blockId,
                         opcode,
                         getInputtablesForBlock(block, blocks, true)
                     );
                     break;
                 case E_BLOCK:
                     parsedBlock = new EBlock(
-                        block.id,
+                        blockId,
                         opcode,
                         getInputtablesForBlock(block, blocks, true)
                     );
                     break;
                 case REPORTER_BLOCK:
                     parsedBlock = new ReporterBlock(
-                        block.id,
+                        blockId,
                         opcode,
                         getInputtablesForBlock(block, blocks)
                     );
                     break;
                 case BOOLEAN_BLOCK:
                     parsedBlock = new BooleanBlock(
-                        block.id,
+                        blockId,
                         opcode,
                         getInputtablesForBlock(block, blocks)
                     );

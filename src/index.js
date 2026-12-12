@@ -67,12 +67,19 @@ export const toScratchblocksProject = async (project, opts = {}) => {
     const renderOpts = { tab: '    ', ...opts };
     const targetTexts = [];
     for (const target of project.targets || []) {
-        const blocks = target.blocks || {};
-        const comments = target.comments || {};
-        const top = Object.keys(blocks).filter(id => blocks[id] && blocks[id].topLevel);
+        // Per-target error isolation, mirroring projectToSnippets: one
+        // un-renderable target must not reject the whole Promise and blank out
+        // every other target's text.
         let text = '';
-        for (const id of top) {
-            text += toScratchblocks(id, blocks, locale, renderOpts, comments) + '\n\n';
+        try {
+            const blocks = target.blocks || {};
+            const comments = target.comments || {};
+            const top = Object.keys(blocks).filter(id => blocks[id] && blocks[id].topLevel);
+            for (const id of top) {
+                text += toScratchblocks(id, blocks, locale, renderOpts, comments) + '\n\n';
+            }
+        } catch (err) {
+            console.warn(`Failed to render target "${target.name || 'target'}":`, err.message);
         }
         targetTexts.push(text.trim());
     }
