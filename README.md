@@ -2,11 +2,35 @@ English | **[中文](README.zh-CN.md)**
 
 # parse-sb3-blocks
 
-**parse-sb3-blocks** parses Scratch 3.0 block formats, and convert it to [scratchblocks](https://github.com/scratchblocks/scratchblocks) format.
+[![Build](https://img.shields.io/github/actions/workflow/status/palette-community/parse-sb3-blocks/ci.yml?branch=main)](https://github.com/palette-community/parse-sb3-blocks/actions)
+[![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/palette-community/parse-sb3-blocks?label=release)](https://github.com/palette-community/parse-sb3-blocks/releases)
+[![npm](https://img.shields.io/npm/v/parse-sb3-blocks?color=cb3837&logo=npm)](https://www.npmjs.com/package/parse-sb3-blocks)
+
+**parse-sb3-blocks** parses Scratch 3.0 block formats and converts them to [scratchblocks](https://github.com/scratchblocks/scratchblocks) format.
 
 > **Fork by palette-community developers.** This repository is a maintained fork of apple502j/parse-sb3-blocks. Our fork extends it with a **bidirectional parser**: in addition to the original SB3-JSON → scratchblocks direction, it can parse scratchblocks text back into the SB3 block graph, enabling lossless structural round trips. It is used as the parser for the [palette-community/scratch-toolchain](https://github.com/palette-community/scratch-toolchain).
 
+## Features
+
+- Convert SB3 block graphs to readable scratchblocks text and parse the text back into SB3
+- Byte-faithful **sb3f v1** container keeping the untouched JSON of every block
+- Automatic loading of extensions listed in a project's `extensions` array
+- Per-target error isolation: one broken sprite never blanks the whole project
+- Graceful degradation for unknown opcodes, dangling menu references and malformed projects
+- Optional `onBlock` callback mapping block ids to rendered text lines, for block-level diffing
+- Pure ESM, usable in Node.js and modern browsers
+
+## Installation
+
+```bash
+npm install parse-sb3-blocks
+# or
+pnpm add parse-sb3-blocks
+```
+
 ## Usage
+
 ### Example
 ```js
 import {toScratchblocks} from 'parse-sb3-blocks';
@@ -22,7 +46,7 @@ console.log(toScratchblocks('ND,(]G?KLIy(IZrd2sl.', sb3blocks, 'en', {tabs: ' '.
 ```
 
 ### toScratchblocks
-**toScratchblocks** is a function. This can take three to four arguments:
+**toScratchblocks** is a function. It takes three to five arguments:
 
 - scriptStart: The block ID to start parsing from. **This must be a block ID of Connectable** (which includes hat blocks.)
 - blocks: serialized SB3 format (project.json format) of blocks.
@@ -30,11 +54,14 @@ console.log(toScratchblocks('ND,(]G?KLIy(IZrd2sl.', sb3blocks, 'en', {tabs: ' '.
 - opts: Optional. It can be an object (see below)
 - comments: Optional. The target's `comments` map (keyed by comment ID). When provided, block comments are rendered as `// comment` trailing annotations.
 
+The input block graph is read-only: parsing never writes fields back to it.
+
 #### Options
 `opts` can have these properties.
 
 - tabs: Tab characters used by C/E blocks for indenting. **Note that while parse-sb3-blocks can use non-space/tab indent, scratchblocks only accepts tab or spaces.** Pass empty string to remove indents. Defaults to four spaces.
 - variableStyle: If set to `none` (default), variables will never have `::variables` at the end. If set to `always`, it will always have `::variables`. If set to `as-needed`, it will have `::variables` if block name conflicts.
+- onBlock: Optional callback `(id, renderedText, startLine, endLine)` invoked once per rendered block. Line numbers are 1-based within the text returned by this call. It is observation only and never changes the rendered output.
 
 ### Bidirectional conversion
 The library supports a lossless round trip between the SB3 block graph and the scratchblocks text format.
@@ -102,7 +129,7 @@ const plain = await fullTextToScratchblocks(text);  // downgrade: ordinary scrat
 ```
 
 `verifyFullText` reports the first diverging JSON path when a mismatch occurs.
-`test/full-fidelity/roundtrip.js` asserts byte identity on every real project
+The full-fidelity test suite asserts byte identity on every real project
 under `public/`, including `main.sb3` (5,367 blocks, 121 dead blocks, 11
 extensions) and `联机枪战v1.0.6.sb3` (1,926 blocks, 15 extensions).
 
@@ -111,11 +138,13 @@ extensions) and `联机枪战v1.0.6.sb3` (1,926 blocks, 15 extensions).
 These helpers operate on a full SB3 project object (the parsed `project.json`).
 They automatically load any JS extensions listed in the project's top-level
 `extensions` array (via scratch-sandbox), so no manual extraction step is
-needed.
+needed. Neither helper modifies the project object it receives.
 
 #### toScratchblocksProject
 
 Renders every target's scripts into a single concatenated scratchblocks string.
+A target that cannot be rendered is skipped with a warning; other targets still
+render normally.
 
 ```js
 import { toScratchblocksProject } from 'parse-sb3-blocks';
@@ -193,3 +222,13 @@ Node 16+ is required for building. Type `npm run build`, which generates locale 
 
 ### env
 - `mode`: Unless set to `dev`, the result is minified. Add `docs` to update the JS file used in demo.
+
+## Contributing
+
+See the [organization specification](https://github.com/palette-community/spec)
+and follow the Conventional Commits + Git Flow workflow. Keep both language
+versions of this README in sync when changing documentation.
+
+## License
+
+[BSD-3-Clause](LICENSE) © 2020 apple502j, 2026 palette-community developers
